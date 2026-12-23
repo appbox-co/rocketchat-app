@@ -34,13 +34,14 @@ wait_version() {
 }
 mongo_eval() { docker exec "$1" bash -c 'exec mongosh --quiet --port "${MONGO_PORT:-27017}" -u "${DB_USER:-mongoUser}" -p "${DB_PASS:-mongoPass}" --authenticationDatabase admin rocketchat --eval "$1"' bash "$2" >/dev/null; }
 run() { docker run -d --platform linux/amd64 --name "$1" "${@:3}" "$2" >/dev/null; }
-# The callback service must clear the pending flag and stay up. The callback itself
-# is skipped here; tests/test-installed-callback.sh covers what it sends.
+# The callback service must run the helper, clear the pending flag and stay up. The
+# callback itself is skipped here; tests/test-installed-callback.sh covers what it sends.
 callback_done() {
   local attempt
   for attempt in $(seq 1 60); do
     if ! docker exec "$1" test -e /etc/appbox_callback_pending; then
-      docker exec "$1" sv status /etc/service/appbox-callback | grep -q '^run:'
+      docker logs "$1" 2>&1 | grep -F '[appbox-callback] skipped' >/dev/null \
+        && docker exec "$1" sv status /etc/service/appbox-callback | grep '^run:' >/dev/null
       return
     fi
     sleep 2
@@ -48,10 +49,22 @@ callback_done() {
   echo "Installed callback still pending in $1" >&2
   return 1
 }
+# Signs in as the admin and checks the full version: anonymous /api/info only gives
+# major.minor, which 8.9.0 and 8.9.3 share.
 admin_login() {
-  docker exec "$1" curl -fsS -H 'Content-Type: application/json' \
-    -d "{\"user\":\"$admin_user\",\"password\":\"$admin_pass\"}" http://127.0.0.1/api/v1/login \
-    | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d["status"]=="success" and "admin" in d["data"]["me"]["roles"] else 1)'
+  docker exec -i "$1" python3 - "$2" "$admin_user" "$admin_pass" <<'PY'
+import json, sys, urllib.request
+expected, user, password = sys.argv[1:]
+def call(path, body=None, headers={}):
+    request = urllib.request.Request('http://127.0.0.1' + path, body, {'Content-Type': 'application/json', **headers})
+    return json.load(urllib.request.urlopen(request, timeout=30))
+data = call('/api/v1/login', json.dumps({'user': user, 'password': password}).encode())['data']
+assert 'admin' in data['me']['roles'], 'not an admin'
+info = call('/api/info', headers={'X-Auth-Token': data['authToken'], 'X-User-Id': data['userId']})
+version = info.get('info', {}).get('version')
+assert version == expected, f'serves {version}, expected {expected}'
+print(f'Admin signed in to Rocket.Chat {version}')
+PY
 }
 admin_user=gateadmin
 admin_pass=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
@@ -64,18 +77,18 @@ docker run --rm --entrypoint sh "$image_ref" -ec '
  test "$(id -u appbox)" = 1000
  test -f /app/bundle/main.js
  command -v chpst >/dev/null
- ! test -e /home/appbox/rocketchat/.cache/node-gyp
- ! test -e /home/appbox/rocketchat/.npm
- ! grep -Eq "^set -x$" /etc/my_init.d/30_rocketchat.sh
+ if test -e /home/appbox/rocketchat/.cache/node-gyp; then exit 1; fi
+ if test -e /home/appbox/rocketchat/.npm; then exit 1; fi
+ if grep -Eq "^set -x$" /etc/my_init.d/30_rocketchat.sh; then exit 1; fi
 '
 fresh_install() {
   run "$fresh" "$image_ref" "${admin_env[@]}"
   wait_version "$fresh" 8.9.3
   callback_done "$fresh"
-  admin_login "$fresh"
+  admin_login "$fresh" 8.9.3
   docker restart "$fresh" >/dev/null
   wait_version "$fresh" 8.9.3
-  admin_login "$fresh"
+  admin_login "$fresh" 8.9.3
   docker stop --time 90 "$fresh" >/dev/null
 }
 upgrade() {
@@ -85,17 +98,17 @@ upgrade() {
   # 8.9.0 has no SKIP_APPBOX_CALLBACK, so its callback is turned off instead.
   run "$old" repo.cylo.net/rocketchat:8.9.0 -e APP_APEX_CALLBACK=false "${admin_env[@]}" "${mounts[@]}"
   wait_version "$old" 8.9.0
-  admin_login "$old"
+  admin_login "$old" 8.9.0
   mongo_eval "$old" 'db.appbox_release_canary.insertOne({_id:"upgrade",value:"persistent-data"}); db.rocketchat_settings.updateOne({_id:"uniqueID"},{$set:{value:"appbox-upgrade-identity-canary"}},{upsert:true});'
   docker stop --time 90 "$old" >/dev/null
   run "$new" "$image_ref" "${admin_env[@]}" "${mounts[@]}"
   wait_version "$new" 8.9.3
   callback_done "$new"
-  admin_login "$new"
+  admin_login "$new" 8.9.3
   mongo_eval "$new" 'quit(db.appbox_release_canary.findOne({_id:"upgrade"})?.value === "persistent-data" && db.rocketchat_settings.findOne({_id:"uniqueID"})?.value === "appbox-upgrade-identity-canary" ? 0 : 1)'
   docker restart "$new" >/dev/null
   wait_version "$new" 8.9.3
-  admin_login "$new"
+  admin_login "$new" 8.9.3
 }
 # The two paths share nothing, so they run side by side.
 fresh_install & fresh_pid=$!

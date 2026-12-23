@@ -4,8 +4,8 @@ app:
   description: "Rocket.Chat is an open-source team communication platform."
 image:
   name: "repo.cylo.net/rocketchat"
-  version: "8.9.0"
-  tag: "8.9.0"
+  version: "8.9.3"
+  tag: "8.9.3"
 container:
   memory: 2
   memory_swap: 2

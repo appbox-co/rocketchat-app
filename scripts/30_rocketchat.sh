@@ -150,25 +150,11 @@ EOF
 chmod +x /etc/service/rocketchat/run
 
     if [ "${APP_APEX_CALLBACK:-true}" = true ]; then
-        if [ -z "${INSTANCE_ID:-}" ]; then
-            echo "INSTANCE_ID is not set; cannot send install callback"
-            exit 1
-        fi
-
-        callback_complete=false
-        for _ in $(seq 1 60); do
-            if curl -i -H "Accept: application/json" -H "Content-Type:application/json" -X POST "https://api.cylo.io/v1/apps/installed/${INSTANCE_ID}" | grep -q '200'; then
-                callback_complete=true
-                break
-            fi
-
-            sleep 5
-        done
-
-        if [ "${callback_complete}" != true ]; then
-            echo "Timed out waiting for install callback"
-            exit 1
-        fi
+        # Only mark the installed callback pending: the appbox-callback runit
+        # service sends it once Rocket.Chat answers, so a slow or rejected
+        # callback (401 once the token is used or cleared) can never stop
+        # my_init or restart the container.
+        touch /etc/appbox_callback_pending
     fi
     touch /etc/rc_installed
 fi

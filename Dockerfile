@@ -1,6 +1,6 @@
 # Preserve the released MongoDB, volumes, supervisor and Appbox lifecycle.
 FROM repo.cylo.net/rocketchat@sha256:a1f99468372b63ce2495956e1bceed024ceebc76b84f5750a100d9924473334f
-ENV RC_VERSION=8.9.0 NODE_VERSION=24.15.0
+ENV RC_VERSION=8.9.3 NODE_VERSION=24.24.0
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
  && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.gz" -o /tmp/node.tgz \
  && tar -xzf /tmp/node.tgz -C /usr/local --strip-components=1 \
@@ -28,3 +28,9 @@ RUN rm -rf /home/appbox/rocketchat/.cache /home/appbox/rocketchat/.npm \
 COPY scripts/01_detect_existing_database.sh /etc/my_init.d/01_detect_existing_database.sh
 COPY scripts/30_rocketchat.sh /etc/my_init.d/30_rocketchat.sh
 RUN chmod +x /etc/my_init.d/01_detect_existing_database.sh /etc/my_init.d/30_rocketchat.sh
+
+# The installed callback is sent by a runit service after my_init.d, never
+# from 30_rocketchat.sh itself.
+ADD scripts/appbox-installed-callback /usr/local/bin/appbox-installed-callback
+ADD scripts/appbox-callback.run /etc/service/appbox-callback/run
+RUN chmod 755 /usr/local/bin/appbox-installed-callback /etc/service/appbox-callback/run

@@ -1,0 +1,17 @@
+#!/bin/bash
+# runit service /etc/service/appbox-callback/run: sends the Appbox installed
+# callback that 30_rocketchat.sh marked pending, once Rocket.Chat answers, then
+# stays idle so runit does not restart it. The helper retries network errors,
+# 408, 429 and 5xx and logs any other status once (401 once the token is used
+# or cleared), so a rejected callback is not repeated and never stops the app.
+
+if [ -f /etc/appbox_callback_pending ]; then
+    for _ in $(seq 1 150); do
+        curl -fsS -o /dev/null --max-time 5 http://127.0.0.1/api/info 2>/dev/null && break
+        sleep 2
+    done
+    /usr/local/bin/appbox-installed-callback
+    rm -f /etc/appbox_callback_pending
+fi
+
+exec sleep infinity
